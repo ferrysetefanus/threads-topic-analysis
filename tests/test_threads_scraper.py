@@ -47,9 +47,15 @@ FIXTURE_HTML = """
         <a href="/@alice/post/AAA111?hl=id">
           <time datetime="2026-12-01T10:00:00.000Z">2h</time>
         </a>
-        <span aria-label="12 likes">12</span>
-        <span aria-label="3 replies">3</span>
-        <span aria-label="2 reposts">2</span>
+        <div role="button">
+          <svg viewBox="0 0 24 24"><title>Suka</title></svg><span>12</span>
+        </div>
+        <div role="button">
+          <svg viewBox="0 0 24 24"><title>Komentar</title></svg><span>3</span>
+        </div>
+        <div role="button">
+          <svg viewBox="0 0 24 24"><title>Repost</title></svg><span>2</span>
+        </div>
       </div>
       <div class="post-card">
         <a href="/@bob/post/BBB222"><img alt="avatar" /></a>

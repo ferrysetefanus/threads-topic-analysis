@@ -125,7 +125,27 @@ _EXTRACT_JS = r"""
     return digits ? parseInt(digits, 10) : null;
   };
 
+  const metricFromTitles = (container, labels) => {
+    // Tombol aksi Threads memakai <svg><title>Suka/Komentar/Repost</title></svg>
+    // dan angka di dalam tombol yang sama.
+    for (const svg of container.querySelectorAll('svg')) {
+      const titleElement = svg.querySelector('title');
+      const title = (titleElement ? titleElement.textContent : '').toLowerCase();
+      if (!labels.some((needle) => title.includes(needle))) continue;
+      const button =
+        svg.closest('[role="button"]') ||
+        svg.closest('button') ||
+        svg.parentElement;
+      if (!button) continue;
+      const value = parseCount(button.innerText || button.textContent || '');
+      if (value !== null) return value;
+    }
+    return null;
+  };
+
   const metric = (container, labels) => {
+    const fromTitle = metricFromTitles(container, labels);
+    if (fromTitle !== null) return fromTitle;
     for (const element of container.querySelectorAll('[aria-label]')) {
       const label = (element.getAttribute('aria-label') || '').toLowerCase();
       if (!labels.some((needle) => label.includes(needle))) continue;
@@ -165,7 +185,7 @@ _EXTRACT_JS = r"""
       created_at: timeElement ? timeElement.getAttribute('datetime') : null,
       likes: metric(container, ['like', 'suka']),
       replies: metric(container, ['repl', 'balas', 'komentar', 'comment']),
-      reposts: metric(container, ['repost', 'reposting', 'repostingan']),
+      reposts: metric(container, ['repost', 'posting ulang']),
     });
   }
   return results;
