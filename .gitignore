@@ -1,0 +1,45 @@
+# ==========================================================
+# Data hasil scraping
+# ==========================================================
+# Semua isi data/ diabaikan, kecuali placeholder folder.
+data/*
+!data/.gitkeep
+
+# ==========================================================
+# Session / kredensial (JANGAN pernah di-commit)
+# ==========================================================
+.playwright-profile/
+.env
+.env.*
+!.env.example
+
+# ==========================================================
+# Cache & artefak lokal
+# ==========================================================
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Model / cache embedding lokal
+.cache/
+*.log
+
+# ==========================================================
+# Virtual environment
+# ==========================================================
+.venv/
+venv/
+env/
+
+# ==========================================================
+# OS & editor
+# ==========================================================
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

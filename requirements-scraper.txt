@@ -1,0 +1,7 @@
+# Dependencies untuk scraper lokal (Playwright)
+# Install: pip install -r requirements-scraper.txt
+# Setelah itu jalankan: playwright install chromium
+
+playwright>=1.47.0
+pandas>=2.2.0
+python-dotenv>=1.0.1
