@@ -16,7 +16,11 @@ Colab.
 threads-topic-analysis/
 ├── scraper/                  # Kode scraper Playwright (lokal)
 │   ├── __init__.py
-│   └── auth.py               # Sesi login persisten (login manual sekali)
+│   ├── auth.py               # Sesi login persisten (login manual sekali)
+│   ├── config.py             # Kata kunci, target post, dan parameter delay
+│   └── threads_scraper.py    # Pencarian multi-keyword + dedup + auto-scroll
+├── tests/                    # Tes unit (tanpa login/jaringan)
+│   └── test_threads_scraper.py
 ├── notebooks/                # Notebook analisis untuk Google Colab
 │   └── .gitkeep
 ├── data/                     # Dataset hasil scraping (TIDAK di-commit)
@@ -117,14 +121,68 @@ with authenticated_context(headless=True) as (context, page):
     ...
 ```
 
+## Scraping Post (multi-kata kunci)
+
+1. Atur daftar kata kunci/sinonim di `scraper/config.py` (`KEYWORDS`) **atau**
+   lewat `.env`:
+
+   ```dotenv
+   THREADS_KEYWORDS="bbm bersubsidi, subsidi bbm, bahan bakar murah"
+   THREADS_TARGET_POSTS=150
+   THREADS_MIN_DELAY=2.0
+   THREADS_MAX_DELAY=5.0
+   ```
+
+2. Jalankan scraper (sesi login harus sudah aktif):
+
+   ```bash
+   python -m scraper.threads_scraper --headless
+   ```
+
+   Tanpa `--headless`, jendela browser tetap terbuka sehingga login manual
+   pertama bisa langsung dilakukan.
+
+   Opsi yang sering dipakai:
+
+   | Opsi | Keterangan |
+   | --- | --- |
+   | `--keywords "a, b"` | Menimpa daftar kata kunci dari config/env. |
+   | `--target 250` | Target jumlah post unik untuk seluruh sesi. |
+   | `--max-scrolls 40` | Batas scroll per kata kunci. |
+   | `--serp-type recent` | Memakai tab "Recent" (default: `default`). |
+   | `--output data/posts.jsonl` | Path output; default `data/threads_posts_<waktu>.jsonl`. |
+   | `--no-save` | Jalankan tanpa menyimpan file. |
+   | `--verbose` | Tampilkan log setiap ronde scroll. |
+
+3. Hasil disimpan sebagai **JSONL** di `data/`. Setiap baris berisi `post_id`,
+   `url`, `author`, `text`, `created_at`, `likes`, `replies`, `reposts`,
+   `keyword`, dan `scraped_at`.
+
+Hasil semua kata kunci digabung dan dideduplikasi berdasarkan `post_id`.
+Auto-scroll memakai jarak & jeda acak (`THREADS_MIN_DELAY` s.d.
+`THREADS_MAX_DELAY`) dan berhenti saat target tercapai, batas scroll habis, atau
+beberapa ronde berturut-turut tanpa post baru.
+
+> Angka `likes`/`replies`/`reposts` bersifat *best-effort* karena dibaca dari
+> teks antarmuka Threads yang dapat berubah.
+
 ## Cara Pakai (ringkas)
 
 > Detail alur end-to-end akan dilengkapi pada issue dokumentasi.
 
 1. Selesaikan autentikasi (lihat bagian di atas).
-2. Atur daftar kata kunci pada `scraper/config.py`.
-3. Jalankan scraper hingga dataset tersimpan di `data/`.
+2. Atur daftar kata kunci pada `scraper/config.py` atau `.env`.
+3. Jalankan `python -m scraper.threads_scraper --headless` hingga dataset
+   tersimpan di `data/`.
 4. Upload dataset ke Google Colab dan jalankan notebook di `notebooks/`.
+
+## Menjalankan Tes
+
+Tes tidak memerlukan login maupun jaringan (memakai fixture HTML lokal):
+
+```bash
+python -m unittest discover -s tests -v
+```
 
 ## Keamanan
 
@@ -138,7 +196,7 @@ with authenticated_context(headless=True) as (context, page):
 | --- | --- |
 | #1 Setup struktur project, dependencies & `.gitignore` | ✅ Selesai |
 | #2 Autentikasi persistent browser session | ✅ Selesai |
-| #3 Keyword search multi-keyword & rate-limit | ⬜ Belum |
+| #3 Keyword search multi-keyword & rate-limit | ✅ Selesai |
 | #4 Ekstraksi top replies & export dataset | ⬜ Belum |
 | #5 Notebook Colab BERTopic | ⬜ Belum |
 | #6 Dokumentasi end-to-end & troubleshooting | ⬜ Belum |
