@@ -15,7 +15,8 @@ Colab.
 ```
 threads-topic-analysis/
 ├── scraper/                  # Kode scraper Playwright (lokal)
-│   └── __init__.py
+│   ├── __init__.py
+│   └── auth.py               # Sesi login persisten (login manual sekali)
 ├── notebooks/                # Notebook analisis untuk Google Colab
 │   └── .gitkeep
 ├── data/                     # Dataset hasil scraping (TIDAK di-commit)
@@ -76,12 +77,51 @@ threads-topic-analysis/
    cp .env.example .env     # macOS / Linux
    ```
 
+## Autentikasi Threads (sekali saja)
+
+Halaman Threads membatasi akses tanpa login, jadi scraper memakai **persistent
+browser profile**: sesi login disimpan di `.playwright-profile/`.
+
+1. Login manual pada run pertama (jendela browser akan terbuka):
+
+   ```bash
+   python -m scraper.auth
+   ```
+
+   Login di jendela tersebut, lalu kembali ke terminal. Sesi tersimpan otomatis.
+
+2. Cek apakah sesi masih aktif (tanpa membuka jendela):
+
+   ```bash
+   python -m scraper.auth --check
+   ```
+
+   - Exit code `0` → sesi aktif, scraper siap dijalankan.
+   - Exit code `1` → belum login / sesi expired; jalankan langkah 1 lagi.
+
+Sesi hanya perlu diperbarui bila expired atau setelah logout. Folder profil
+dapat diganti lewat `--profile-dir` atau env `THREADS_PROFILE_DIR`.
+
+> Catatan teknis: Chromium tidak menyimpan cookie "session" (tanpa expiry) ke
+> folder profil. `scraper/auth.py` memberi masa berlaku pada cookie sesi
+> Threads/Instagram sebelum browser ditutup agar sesi benar-benar bertahan
+> antar run. Nilai cookie tidak diubah.
+
+Dari kode Python, gunakan context manager berikut agar sesi dijamin aktif:
+
+```python
+from scraper.auth import authenticated_context
+
+with authenticated_context(headless=True) as (context, page):
+    # page siap dipakai untuk scraping
+    ...
+```
+
 ## Cara Pakai (ringkas)
 
 > Detail alur end-to-end akan dilengkapi pada issue dokumentasi.
 
-1. Jalankan scraper sekali untuk login manual ke Threads; sesi disimpan di
-   `.playwright-profile/` sehingga run berikutnya tidak perlu login ulang.
+1. Selesaikan autentikasi (lihat bagian di atas).
 2. Atur daftar kata kunci pada `scraper/config.py`.
 3. Jalankan scraper hingga dataset tersimpan di `data/`.
 4. Upload dataset ke Google Colab dan jalankan notebook di `notebooks/`.
@@ -97,7 +137,7 @@ threads-topic-analysis/
 | Issue | Status |
 | --- | --- |
 | #1 Setup struktur project, dependencies & `.gitignore` | ✅ Selesai |
-| #2 Autentikasi persistent browser session | ⬜ Belum |
+| #2 Autentikasi persistent browser session | ✅ Selesai |
 | #3 Keyword search multi-keyword & rate-limit | ⬜ Belum |
 | #4 Ekstraksi top replies & export dataset | ⬜ Belum |
 | #5 Notebook Colab BERTopic | ⬜ Belum |
