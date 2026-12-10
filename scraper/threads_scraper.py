@@ -1,8 +1,10 @@
-"""Scraper pencarian Threads: multi-kata kunci, deduplikasi, dan rate-limit.
+"""Scraper pencarian Threads: multi-kata kunci, deduplikasi, balasan, dan export.
 
 Modul ini membuka halaman pencarian Threads untuk setiap kata kunci, melakukan
-auto-scroll dengan jeda acak (human-like), mengekstrak metadata post utama, lalu
-menggabungkan hasil semua kata kunci tanpa duplikat (berdasarkan ``post_id``).
+auto-scroll dengan jeda acak (human-like), mengekstrak metadata post utama,
+membuka tiap thread untuk mengambil balasan, lalu menggabungkan semuanya
+menjadi dataset standar (``post``/``reply``) tanpa duplikat berdasarkan
+``post_id``.
 
 Pemakaian dari terminal::
 
@@ -14,7 +16,8 @@ Pemakaian dari Python::
     from scraper.threads_scraper import ThreadsScraper
 
     scraper = ThreadsScraper(load_config(keywords="bbm, subsidi bbm"))
-    posts = scraper.scrape()
+    documents = scraper.scrape()          # post utama + balasan
+    print(len(documents))
 
 Autentikasi ditangani oleh :mod:`scraper.auth`; login manual hanya perlu sekali.
 """
@@ -22,6 +25,7 @@ Autentikasi ditangani oleh :mod:`scraper.auth`; login manual hanya perlu sekali.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import logging
 import random
@@ -48,6 +52,23 @@ SEARCH_PATH = "/search"
 NAVIGATION_TIMEOUT_MS = 60_000
 RESULTS_TIMEOUT_MS = 25_000
 POLL_INTERVAL_MS = 500
+
+# Ronde scroll tanpa balasan baru sebelum menyerah pada satu thread.
+REPLY_STAGNANT_ROUNDS = 2
+
+# Kolom dataset standar (urutan juga dipakai untuk header CSV).
+DATASET_FIELDS: tuple[str, ...] = (
+    "keyword",
+    "post_id",
+    "parent_id",
+    "doc_type",
+    "author",
+    "timestamp",
+    "text",
+    "likes",
+    "replies_count",
+    "url",
+)
 
 POST_ID_RE = re.compile(r"/post/([A-Za-z0-9_-]+)")
 
@@ -125,8 +146,22 @@ _EXTRACT_JS = r"""
     return digits ? parseInt(digits, 10) : null;
   };
 
-  const metricFromTitles = (container, labels) => {
-    // Tombol aksi Threads memakai <svg><title>Suka/Komentar/Repost</title></svg>
+  const bodyText = (container) => {
+    // Isi post berada di elemen ber-``dir="auto"`` yang bukan nama penulis,
+    // waktu (abbr/time), maupun tombol aksi.
+    const candidates = [];
+    for (const element of container.querySelectorAll('[dir="auto"]')) {
+      if (element.closest('time, abbr, [role="button"], button')) continue;
+      if (element.closest('a[href*="/@"]')) continue;
+      const value = (element.innerText || '').trim();
+      if (value) candidates.push(value);
+    }
+    if (!candidates.length) return '';
+    candidates.sort((a, b) => b.length - a.length);
+    return candidates[0];
+  };
+
+  const metricFromTitles = (container, labels) => {    // Tombol aksi Threads memakai <svg><title>Suka/Komentar/Repost</title></svg>
     // dan angka di dalam tombol yang sama.
     for (const svg of container.querySelectorAll('svg')) {
       const titleElement = svg.querySelector('title');
@@ -176,16 +211,21 @@ _EXTRACT_JS = r"""
     const href = anchor.getAttribute('href') || '';
     const authorMatch = href.match(/\/@([^/]+)\/post\//);
     const timeElement = container.querySelector('time[datetime]');
+    const rect = container.getBoundingClientRect();
 
     results.push({
       post_id: postId,
       href: href,
       author: authorMatch ? authorMatch[1] : null,
       text: (container.innerText || '').trim(),
+      body: bodyText(container),
       created_at: timeElement ? timeElement.getAttribute('datetime') : null,
       likes: metric(container, ['like', 'suka']),
       replies: metric(container, ['repl', 'balas', 'komentar', 'comment']),
       reposts: metric(container, ['repost', 'posting ulang']),
+      top: rect.top + window.scrollY,
+      left: rect.left + window.scrollX,
+      height: rect.height,
     });
   }
   return results;
@@ -207,6 +247,30 @@ class Post:
     reposts: int | None
     keyword: str
     scraped_at: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class Document:
+    """Satu baris dataset standar: post utama atau balasan.
+
+    Skema kolom mengikuti issue #4: ``keyword``, ``post_id``, ``parent_id``,
+    ``doc_type`` (``post``/``reply``), ``author``, ``timestamp``, ``text``,
+    ``likes``, ``replies_count``, dan ``url``.
+    """
+
+    keyword: str
+    post_id: str
+    parent_id: str | None
+    doc_type: str
+    author: str | None
+    timestamp: str | None
+    text: str
+    likes: int | None
+    replies_count: int | None
+    url: str
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -270,13 +334,27 @@ def clean_post_text(raw_text: str, author: str | None = None) -> str:
     return "\n".join(lines)
 
 
-def save_posts_jsonl(posts: Iterable[Post], path: str | Path) -> Path:
-    """Simpan post ke file JSONL (satu objek JSON per baris)."""
+def save_dataset_jsonl(documents: Iterable[Document], path: str | Path) -> Path:
+    """Simpan dataset standar ke file JSONL (satu objek JSON per baris)."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("w", encoding="utf-8") as handle:
-        for post in posts:
-            handle.write(json.dumps(post.as_dict(), ensure_ascii=False) + "\n")
+        for document in documents:
+            handle.write(json.dumps(document.as_dict(), ensure_ascii=False) + "\n")
+    return target
+
+
+def save_dataset_csv(documents: Iterable[Document], path: str | Path) -> Path:
+    """Simpan dataset standar ke CSV dengan header kolom tetap."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle, fieldnames=DATASET_FIELDS, extrasaction="ignore"
+        )
+        writer.writeheader()
+        for document in documents:
+            writer.writerow(document.as_dict())
     return target
 
 
@@ -294,6 +372,7 @@ class ThreadsScraper:
         self.headless = headless
         self._rng = rng or random.Random()
         self._posts: dict[str, Post] = {}
+        self._replies: dict[str, list[Document]] = {}
         self._duplicates = 0
 
     @property
@@ -305,11 +384,33 @@ class ThreadsScraper:
         """URL halaman pencarian untuk satu kata kunci (bisa di-override tes)."""
         return build_search_url(keyword, self.config.serp_type)
 
-    def scrape(self) -> list[Post]:
-        """Jalankan scraping memakai sesi Threads yang sudah login."""
+    def reply_url(self, post: Post) -> str:
+        """URL halaman thread sebuah post (bisa di-override tes)."""
+        return post.url
+
+    def documents(self) -> list[Document]:
+        """Gabungan baris post utama + balasannya, siap diekspor."""
+        rows: list[Document] = []
+        for post in self.posts:
+            rows.append(self._post_document(post))
+            rows.extend(self._replies.get(post.post_id, ()))
+        return rows
+
+    def scrape(self, *, include_replies: bool = True) -> list[Document]:
+        """Jalankan scraping memakai sesi Threads yang sudah login.
+
+        Args:
+            include_replies: Bila True, buka setiap thread dan ambil balasan
+                sebanyak ``config.replies_per_post``.
+
+        Returns:
+            Baris dataset standar (post utama + balasan).
+        """
         with authenticated_context(headless=self.headless) as (_context, page):
             self.scrape_page(page)
-        return list(self.posts)
+            if include_replies and self.config.replies_per_post > 0:
+                self.fetch_replies(page)
+        return self.documents()
 
     def scrape_page(self, page: Page) -> None:
         """Scrape semua kata kunci memakai ``page`` yang sudah login."""
@@ -370,13 +471,189 @@ class ThreadsScraper:
             post_id=post_id,
             url=url,
             author=author,
-            text=clean_post_text(item.get("text") or "", author),
+            text=clean_post_text(item.get("body") or item.get("text") or "", author),
             created_at=item.get("created_at") or None,
             likes=item.get("likes"),
             replies=item.get("replies"),
             reposts=item.get("reposts"),
             keyword=keyword,
             scraped_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        )
+
+    @staticmethod
+    def _post_document(post: Post) -> Document:
+        return Document(
+            keyword=post.keyword,
+            post_id=post.post_id,
+            parent_id=None,
+            doc_type="post",
+            author=post.author,
+            timestamp=post.created_at,
+            text=post.text,
+            likes=post.likes,
+            replies_count=post.replies,
+            url=post.url,
+        )
+
+    def fetch_replies(self, page: Page, posts: Iterable[Post] | None = None) -> int:
+        """Buka thread setiap post dan kumpulkan balasannya.
+
+        Args:
+            page: Halaman Playwright yang sudah login.
+            posts: Post yang ingin diambil balasannya (default: semua post).
+
+        Returns:
+            Jumlah balasan unik yang terkumpul.
+        """
+        limit = self.config.replies_per_post
+        if limit <= 0:
+            return 0
+
+        targets = list(posts) if posts is not None else list(self.posts)
+        collected = 0
+        for index, post in enumerate(targets, start=1):
+            replies = self._scrape_replies(page, post, limit, index, len(targets))
+            self._replies[post.post_id] = replies
+            collected += len(replies)
+        logger.info(
+            "Balasan terkumpul: %d dari %d thread (maks %d per post).",
+            collected,
+            len(targets),
+            limit,
+        )
+        return collected
+
+    @staticmethod
+    def _main_card(
+        items: Iterable[dict[str, Any]], post_id: str
+    ) -> dict[str, Any] | None:
+        """Pilih kartu terbesar dengan id post utama (bukan header tautan)."""
+        candidates = [item for item in items if str(item.get("post_id")) == post_id]
+        if not candidates:
+            return None
+        return max(candidates, key=lambda item: item.get("height") or 0)
+
+    @staticmethod
+    def _is_reply_candidate(item: dict[str, Any], main_item: dict[str, Any]) -> bool:
+        """True bila kartu berada di kolom yang sama dan di bawah post utama."""
+        top = item.get("top")
+        left = item.get("left")
+        if top is None or left is None:
+            return False
+
+        main_top = main_item.get("top") or 0
+        main_height = main_item.get("height") or 0
+        main_left = main_item.get("left") or 0
+        return top >= main_top + main_height - 4 and abs(left - main_left) <= 200
+
+    def _scrape_replies(
+        self,
+        page: Page,
+        post: Post,
+        limit: int,
+        index: int,
+        total: int,
+    ) -> list[Document]:
+        prefix = f"[replies {index}/{total}]"
+        logger.info("%s Buka thread %s ...", prefix, post.post_id)
+
+        try:
+            page.goto(
+                self.reply_url(post),
+                wait_until="domcontentloaded",
+                timeout=NAVIGATION_TIMEOUT_MS,
+            )
+        except PlaywrightError as exc:
+            logger.warning("%s Gagal membuka thread %s: %s", prefix, post.post_id, exc)
+            return []
+
+        self._ensure_logged_in(page)
+        self._wait_for_results(page)
+
+        replies: dict[str, Document] = {}
+        seen_in_page: set[str] = set()
+        main_item: dict[str, Any] | None = None
+        rounds = 0
+        stagnant = 0
+
+        while (
+            len(replies) < limit
+            and rounds < self.config.max_reply_scrolls
+            and stagnant < REPLY_STAGNANT_ROUNDS
+        ):
+            rounds += 1
+            items = page.evaluate(_EXTRACT_JS)
+
+            # Simpan geometri post utama dari ronde pertama; kartu bisa
+            # ter-unmount oleh virtualisasi saat scroll, jadi jangan hilang.
+            current_main = self._main_card(items, post.post_id)
+            if current_main is not None:
+                main_item = current_main
+            if main_item is None:
+                logger.warning(
+                    "%s Kartu post %s tidak ditemukan di halaman thread.",
+                    prefix,
+                    post.post_id,
+                )
+                break
+
+            current_ids = {
+                str(item["post_id"]) for item in items if item.get("post_id")
+            }
+            fresh_items = [
+                item
+                for item in items
+                if str(item.get("post_id")) not in seen_in_page
+                and str(item.get("post_id")) != post.post_id
+                and str(item.get("post_id")) not in self._posts
+                and self._is_reply_candidate(item, main_item)
+            ]
+            seen_in_page = current_ids
+
+            for item in fresh_items:
+                document = self._to_document(item, post, "reply")
+                if document is None or document.post_id == post.post_id:
+                    continue
+                if document.post_id in replies:
+                    continue
+                replies[document.post_id] = document
+                if len(replies) >= limit:
+                    break
+
+            if len(replies) >= limit:
+                break
+            if not fresh_items:
+                stagnant += 1
+            else:
+                stagnant = 0
+
+            self._scroll(page)
+            self._sleep_between_actions()
+
+        logger.info("%s Thread %s: %d balasan.", prefix, post.post_id, len(replies))
+        return list(replies.values())
+
+    def _to_document(
+        self, item: dict[str, Any], parent: Post, doc_type: str
+    ) -> Document | None:
+        post_id = str(item.get("post_id") or "").strip()
+        if not post_id:
+            return None
+
+        author = item.get("author") or None
+        url = normalize_post_url(item.get("href")) or f"{THREADS_ORIGIN}/post/{post_id}"
+
+        return Document(
+            keyword=parent.keyword,
+            post_id=post_id,
+            parent_id=parent.post_id if doc_type == "reply" else None,
+            doc_type=doc_type,
+            author=author,
+            timestamp=item.get("created_at") or None,
+            text=clean_post_text(item.get("body") or item.get("text") or "", author),
+            likes=item.get("likes"),
+            replies_count=item.get("replies"),
+            url=url,
         )
 
     def _scrape_keyword(
@@ -513,8 +790,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m scraper.threads_scraper",
         description=(
-            "Cari post Threads untuk beberapa kata kunci, scroll dengan jeda "
-            "aman, lalu simpan hasil unik ke JSONL."
+            "Cari post Threads untuk beberapa kata kunci, ambil balasan tiap "
+            "thread, lalu simpan dataset standar (CSV + JSONL)."
         ),
     )
     parser.add_argument(
@@ -537,6 +814,23 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Batas scroll per kata kunci.",
     )
     parser.add_argument(
+        "--replies-per-post",
+        type=int,
+        default=None,
+        help="Jumlah balasan per post (default 15; 0 = tanpa balasan).",
+    )
+    parser.add_argument(
+        "--max-reply-scrolls",
+        type=int,
+        default=None,
+        help="Batas scroll saat memuat balasan satu thread.",
+    )
+    parser.add_argument(
+        "--no-replies",
+        action="store_true",
+        help="Hanya ambil post utama, tanpa membuka thread/balasan.",
+    )
+    parser.add_argument(
         "--serp-type",
         choices=("default", "recent"),
         default=None,
@@ -551,7 +845,10 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output",
         type=Path,
         default=None,
-        help="Path file JSONL tujuan (default: data/threads_posts_<waktu>.jsonl).",
+        help=(
+            "Path dasar dataset (tanpa ekstensi). Akan dibuat <path>.csv dan "
+            "<path>.jsonl. Default: data/threads_dataset_<waktu>."
+        ),
     )
     parser.add_argument(
         "--no-save",
@@ -566,13 +863,20 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _summary(posts: Sequence[Post], keywords: Sequence[str]) -> str:
+def _summary(documents: Sequence[Document], keywords: Sequence[str]) -> str:
     by_keyword: dict[str, int] = {keyword: 0 for keyword in keywords}
-    for post in posts:
-        by_keyword[post.keyword] = by_keyword.get(post.keyword, 0) + 1
-    lines = [f"Total post unik: {len(posts)}"]
+    post_count = 0
+    reply_count = 0
+    for document in documents:
+        if document.doc_type == "reply":
+            reply_count += 1
+            continue
+        post_count += 1
+        by_keyword[document.keyword] = by_keyword.get(document.keyword, 0) + 1
+
+    lines = [f"Total post unik: {post_count}", f"Total balasan: {reply_count}"]
     for keyword in keywords:
-        lines.append(f"  - {keyword}: {by_keyword.get(keyword, 0)}")
+        lines.append(f"  - {keyword}: {by_keyword.get(keyword, 0)} post")
     return "\n".join(lines)
 
 
@@ -593,25 +897,30 @@ def main(argv: Sequence[str] | None = None) -> int:
             min_delay=args.min_delay,
             max_delay=args.max_delay,
             max_scrolls=args.max_scrolls,
+            replies_per_post=(0 if args.no_replies else args.replies_per_post),
+            max_reply_scrolls=args.max_reply_scrolls,
             serp_type=args.serp_type,
         )
         scraper = ThreadsScraper(config, headless=args.headless)
-        posts = scraper.scrape()
+        documents = scraper.scrape(include_replies=not args.no_replies)
 
-        if not posts:
+        if not any(document.doc_type == "post" for document in documents):
             logger.warning("Tidak ada post yang berhasil dikumpulkan.")
             return 1
 
         if not args.no_save:
             if args.output is not None:
-                output = args.output
+                base = args.output
             else:
                 stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                output = config.output_dir / f"threads_posts_{stamp}.jsonl"
-            saved = save_posts_jsonl(posts, output)
-            logger.info("Dataset tersimpan: %s", saved)
+                base = config.output_dir / f"threads_dataset_{stamp}"
 
-        print(_summary(posts, config.keywords))
+            csv_path = save_dataset_csv(documents, base.with_suffix(".csv"))
+            jsonl_path = save_dataset_jsonl(documents, base.with_suffix(".jsonl"))
+            logger.info("Dataset CSV tersimpan: %s", csv_path)
+            logger.info("Dataset JSONL tersimpan: %s", jsonl_path)
+
+        print(_summary(documents, config.keywords))
         return 0
 
     except ConfigError as exc:

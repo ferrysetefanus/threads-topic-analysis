@@ -36,6 +36,8 @@ DEFAULT_MIN_DELAY = 2.0
 DEFAULT_MAX_DELAY = 5.0
 DEFAULT_MAX_SCROLLS_PER_KEYWORD = 60
 DEFAULT_STAGNANT_ROUNDS = 4
+DEFAULT_REPLIES_PER_POST = 15
+DEFAULT_MAX_REPLY_SCROLLS = 6
 DEFAULT_SERP_TYPE = "default"
 
 KEYWORD_SEPARATORS = re.compile(r"[,;\n]+")
@@ -45,6 +47,8 @@ ENV_TARGET_POSTS = "THREADS_TARGET_POSTS"
 ENV_MIN_DELAY = "THREADS_MIN_DELAY"
 ENV_MAX_DELAY = "THREADS_MAX_DELAY"
 ENV_MAX_SCROLLS = "THREADS_MAX_SCROLLS"
+ENV_REPLIES_PER_POST = "THREADS_REPLIES_PER_POST"
+ENV_MAX_REPLY_SCROLLS = "THREADS_MAX_REPLY_SCROLLS"
 ENV_SERP_TYPE = "THREADS_SERP_TYPE"
 
 
@@ -124,6 +128,8 @@ class ScraperConfig:
         max_delay: Jeda maksimum antar aksi (detik).
         max_scrolls_per_keyword: Batas jumlah scroll per kata kunci.
         stagnant_rounds: Berhenti scroll setelah sekian ronde tanpa post baru.
+        replies_per_post: Jumlah balasan yang diambil per post (0 = tanpa balasan).
+        max_reply_scrolls: Batas scroll saat memuat balasan di halaman thread.
         serp_type: Tab hasil pencarian Threads (``default`` atau ``recent``).
         output_dir: Folder tujuan penyimpanan hasil scraping.
     """
@@ -134,6 +140,8 @@ class ScraperConfig:
     max_delay: float = DEFAULT_MAX_DELAY
     max_scrolls_per_keyword: int = DEFAULT_MAX_SCROLLS_PER_KEYWORD
     stagnant_rounds: int = DEFAULT_STAGNANT_ROUNDS
+    replies_per_post: int = DEFAULT_REPLIES_PER_POST
+    max_reply_scrolls: int = DEFAULT_MAX_REPLY_SCROLLS
     serp_type: str = DEFAULT_SERP_TYPE
     output_dir: Path = DEFAULT_OUTPUT_DIR
 
@@ -159,6 +167,12 @@ class ScraperConfig:
             raise ConfigError("max_scrolls_per_keyword harus >= 1.")
         if self.stagnant_rounds < 1:
             raise ConfigError("stagnant_rounds harus >= 1.")
+        if not 0 <= self.replies_per_post <= 100:
+            raise ConfigError(
+                "replies_per_post harus antara 0 dan 100 (0 = tanpa balasan)."
+            )
+        if self.max_reply_scrolls < 1:
+            raise ConfigError("max_reply_scrolls harus >= 1.")
         if not self.serp_type.strip():
             raise ConfigError("serp_type tidak boleh kosong.")
 
@@ -170,6 +184,8 @@ def load_config(
     min_delay: float | None = None,
     max_delay: float | None = None,
     max_scrolls: int | None = None,
+    replies_per_post: int | None = None,
+    max_reply_scrolls: int | None = None,
     serp_type: str | None = None,
     output_dir: str | Path | None = None,
     env_file: str | Path | None = PROJECT_ROOT / ".env",
@@ -203,6 +219,16 @@ def load_config(
     resolved_scrolls = (
         max_scrolls if max_scrolls is not None else _env_int(ENV_MAX_SCROLLS)
     )
+    resolved_replies = (
+        replies_per_post
+        if replies_per_post is not None
+        else _env_int(ENV_REPLIES_PER_POST)
+    )
+    resolved_reply_scrolls = (
+        max_reply_scrolls
+        if max_reply_scrolls is not None
+        else _env_int(ENV_MAX_REPLY_SCROLLS)
+    )
 
     return ScraperConfig(
         keywords=keyword_list,
@@ -219,6 +245,14 @@ def load_config(
             DEFAULT_MAX_SCROLLS_PER_KEYWORD
             if resolved_scrolls is None
             else resolved_scrolls
+        ),
+        replies_per_post=(
+            DEFAULT_REPLIES_PER_POST if resolved_replies is None else resolved_replies
+        ),
+        max_reply_scrolls=(
+            DEFAULT_MAX_REPLY_SCROLLS
+            if resolved_reply_scrolls is None
+            else resolved_reply_scrolls
         ),
         serp_type=serp_type or _env_text(ENV_SERP_TYPE) or DEFAULT_SERP_TYPE,
         output_dir=output_dir or DEFAULT_OUTPUT_DIR,
