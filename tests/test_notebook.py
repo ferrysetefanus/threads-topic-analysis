@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 try:
     import pandas as pd
@@ -77,6 +81,12 @@ class NotebookStructureTest(unittest.TestCase):
             "min_cluster_size",
             "filter_records",
             "threads_labeled_topics.csv",
+            "cardiffnlp/twitter-xlm-roberta-base-sentiment",
+            "normalize_sentiment_label",
+            "topic_summary.xlsx",
+            "posts_labeled.xlsx",
+            "sentiment_per_topic.html",
+            "threads_analysis_outputs.zip",
         ]
         for needle in required:
             with self.subTest(needle=needle):
@@ -162,6 +172,20 @@ class NotebookUtilsTest(unittest.TestCase):
             "DgudTYTAAnk",
         )
         self.assertEqual(self.ns["extract_post_id"](""), "")
+
+    def test_strip_illegal_xml(self) -> None:
+        strip = self.ns["strip_illegal_xml"]
+        self.assertEqual(strip("a\x0bb\x01c"), "abc")
+        self.assertEqual(strip(""), "")
+
+    def test_normalize_sentiment_label(self) -> None:
+        normalize = self.ns["normalize_sentiment_label"]
+        id2label = {0: "negative", 1: "neutral", 2: "positive"}
+        self.assertEqual(normalize("LABEL_0", id2label), "Negative")
+        self.assertEqual(normalize("LABEL_1", id2label), "Neutral")
+        self.assertEqual(normalize("LABEL_2", id2label), "Positive")
+        self.assertEqual(normalize("positive"), "Positive")
+        self.assertEqual(normalize("Neutral"), "Neutral")
 
     def test_build_stopwords(self) -> None:
         stopwords = self.ns["build_stopwords"]()
@@ -343,6 +367,201 @@ class NotebookPipelineTest(unittest.TestCase):
         )
         self.assertTrue(docs["embed_text"].str.len().gt(0).all())
         self.assertTrue(docs["topic_text"].str.len().gt(0).all())
+
+
+class NotebookSentimentSummaryTest(unittest.TestCase):
+    """Jalankan cell agregasi sentimen + export Excel pada data sintetis."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if pd is None:
+            raise unittest.SkipTest("pandas tidak terpasang.")
+        try:
+            import openpyxl  # noqa: F401
+        except ImportError:  # pragma: no cover
+            raise unittest.SkipTest("openpyxl tidak terpasang.")
+
+    def test_summary_and_excel_export(self) -> None:
+        docs = pd.DataFrame(
+            [
+                {
+                    "doc_id": "P1",
+                    "doc_type": "post",
+                    "parent_id": None,
+                    "keyword": "gula",
+                    "author": "alice",
+                    "timestamp": "2026-12-01T10:00:00Z",
+                    "topic": 0,
+                    "topic_label": "0_gula_mahal",
+                    "topic_probability": 0.82,
+                    "topic_keywords": "gula, mahal",
+                    "sentiment": "Positive",
+                    "sentiment_score": 0.91,
+                    "likes": 10,
+                    "replies_count": 2,
+                    "url": "https://www.threads.com/@alice/post/P1",
+                    "text": "Harga gula mahal sekali sekarang",
+                    "word_count": 5,
+                },
+                {
+                    "doc_id": "R1",
+                    "doc_type": "reply",
+                    "parent_id": "P1",
+                    "keyword": "gula",
+                    "author": "bob",
+                    "timestamp": "2026-12-01T10:05:00Z",
+                    "topic": 0,
+                    "topic_label": "0_gula_mahal",
+                    "topic_probability": 0.70,
+                    "topic_keywords": "gula, mahal",
+                    "sentiment": "Negative",
+                    "sentiment_score": 0.88,
+                    "likes": 1,
+                    "replies_count": None,
+                    "url": "https://www.threads.com/@bob/post/R1",
+                    "text": "Saya tidak setuju harga naik terus",
+                    "word_count": 6,
+                },
+                {
+                    "doc_id": "P2",
+                    "doc_type": "post",
+                    "parent_id": None,
+                    "keyword": "stok gula",
+                    "author": "carol",
+                    "timestamp": "2026-12-01T11:00:00Z",
+                    "topic": 1,
+                    "topic_label": "1_stok_gula",
+                    "topic_probability": 0.65,
+                    "topic_keywords": "stok, gula",
+                    "sentiment": "Neutral",
+                    "sentiment_score": 0.60,
+                    "likes": 3,
+                    "replies_count": 0,
+                    "url": "https://www.threads.com/@carol/post/P2",
+                    "text": "Stok gula di minimarket kosong",
+                    "word_count": 5,
+                },
+            ]
+        )
+        topic_info = pd.DataFrame(
+            [
+                {"Topic": 0, "Name": "0_gula_mahal", "Keywords": "gula, mahal"},
+                {"Topic": 1, "Name": "1_stok_gula", "Keywords": "stok, gula"},
+            ]
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            ns = dict(utils_namespace())
+            ns.update(
+                {
+                    "pd": pd,
+                    "Path": Path,
+                    "OUTPUT_DIR": out,
+                    "display": lambda *args, **kwargs: None,
+                    "docs_df": docs,
+                    "topic_info": topic_info,
+                }
+            )
+            exec(  # noqa: S102
+                compile(
+                    cell_with_markers("sentiment_order", "topic_summary.csv"),
+                    "notebook-sentiment-summary",
+                    "exec",
+                ),
+                ns,
+            )
+
+            summary = pd.read_csv(out / "topic_summary.csv")
+            posts = pd.read_csv(out / "posts_labeled.csv")
+            self.assertTrue((out / "topic_summary.xlsx").exists())
+            self.assertTrue((out / "posts_labeled.xlsx").exists())
+
+            import openpyxl
+
+            workbook = openpyxl.load_workbook(out / "topic_summary.xlsx")
+            self.assertIn("Ringkasan Topik", workbook.sheetnames)
+            self.assertIn("Distribusi Sentimen", workbook.sheetnames)
+
+        self.assertEqual(len(summary), 2)
+        self.assertEqual(set(summary["Topic ID"]), {0, 1})
+        row0 = summary.set_index("Topic ID").loc[0]
+        self.assertEqual(row0["Jumlah Dokumen"], 2)
+        self.assertEqual(row0["Positive %"], 50.0)
+        self.assertEqual(row0["Negative %"], 50.0)
+        self.assertIn("@", row0["Top Representative Posts"])
+
+        row1 = summary.set_index("Topic ID").loc[1]
+        self.assertEqual(row1["Neutral %"], 100.0)
+
+        self.assertIn("topic_probability", posts.columns)
+        self.assertIn("sentiment", posts.columns)
+        self.assertEqual(len(posts), 3)
+
+
+class NotebookSentimentInferenceTest(unittest.TestCase):
+    """Uji cell inference sentimen dengan pipeline palsu + cache."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if pd is None:
+            raise unittest.SkipTest("pandas tidak terpasang.")
+
+    def test_inference_with_fake_pipeline_and_cache(self) -> None:
+        calls = {"count": 0}
+
+        class FakePipeline:
+            def __init__(self) -> None:
+                self.model = types.SimpleNamespace(
+                    config=types.SimpleNamespace(
+                        id2label={0: "negative", 1: "neutral", 2: "positive"}
+                    )
+                )
+
+            def __call__(self, batch, **kwargs):
+                calls["count"] += 1
+                return [{"label": "LABEL_2", "score": 0.9} for _ in batch]
+
+        fake_transformers = types.ModuleType("transformers")
+        fake_transformers.pipeline = lambda *args, **kwargs: FakePipeline()
+        fake_tqdm = types.ModuleType("tqdm.auto")
+        fake_tqdm.tqdm = lambda iterable, **kwargs: iterable
+
+        docs = pd.DataFrame(
+            {"text": [f"opini nomor {index} tentang harga gula" for index in range(70)]}
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            ns = dict(utils_namespace())
+            ns.update(
+                {
+                    "pd": pd,
+                    "Path": Path,
+                    "hashlib": hashlib,
+                    "OUTPUT_DIR": out,
+                    "docs_df": docs,
+                    "DEVICE": "cpu",
+                    "display": lambda *args, **kwargs: None,
+                }
+            )
+            source = cell_with_markers("sentiment_texts", "sentiment_predictions")
+            with mock.patch.dict(
+                sys.modules,
+                {"transformers": fake_transformers, "tqdm.auto": fake_tqdm},
+            ):
+                exec(compile(source, "sentiment-inference", "exec"), ns)  # noqa: S102
+                first_calls = calls["count"]
+                self.assertTrue(list(out.glob("sentiment_predictions_*.jsonl")))
+
+                # Rerun harus memakai cache, bukan memanggil pipeline lagi.
+                exec(compile(source, "sentiment-inference", "exec"), ns)  # noqa: S102
+                self.assertEqual(calls["count"], first_calls)
+
+            result = ns["docs_df"]
+            self.assertEqual(len(result), 70)
+            self.assertTrue((result["sentiment"] == "Positive").all())
+            self.assertAlmostEqual(float(result["sentiment_score"].iloc[0]), 0.9)
 
 
 if __name__ == "__main__":

@@ -4,9 +4,11 @@
 
 bertopic>=0.16.4,<0.18
 sentence-transformers>=3.0.0,<6.0
+sentencepiece>=0.1.99
 umap-learn>=0.5.6,<0.6
 hdbscan>=0.8.40,<0.9
 plotly>=5.20
+openpyxl>=3.1
 
 # Sudah tersedia di image Google Colab:
 # torch (CUDA), pandas, numpy, scikit-learn, matplotlib

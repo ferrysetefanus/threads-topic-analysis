@@ -198,10 +198,13 @@ Yang dilakukan notebook:
   (target ≤ 30%), lalu `reduce_outliers`.
 - Representasi kata kunci: c-TF-IDF + `KeyBERTInspired` +
   `MaximalMarginalRelevance`.
-- Export ke `/content/outputs/`: `topics_info.csv`,
-  `threads_labeled_topics.csv/.jsonl`, dan HTML visualisasi (barchart,
-  intertopic map, heatmap), lalu diunduh sebagai
-  `threads_bertopic_outputs.zip`.
+- Label sentimen lokal (`cardiffnlp/twitter-xlm-roberta-base-sentiment`) untuk
+  Positive/Neutral/Negative beserta skor keyakinan.
+- Export ke `/content/outputs/`: `topics_info.csv`, `topic_summary.csv/.xlsx`
+  (ringkasan topik + distribusi sentimen + representative posts),
+  `posts_labeled.csv/.xlsx/.jsonl`, `threads_labeled_topics.csv/.jsonl`, dan HTML
+  visualisasi (barchart, intertopic map, heatmap, sentiment per topik), lalu
+  diunduh sebagai `threads_analysis_outputs.zip`.
 
 > Instalasi dependensi ±3–5 menit pada run pertama. Embedding di-cache sehingga
 > rerun tanpa perubahan data lebih cepat. Tanpa GPU tetap bisa jalan (lebih lambat).
@@ -241,4 +244,4 @@ python -m unittest discover -s tests -v
 | #4 Ekstraksi top replies & export dataset | ✅ Selesai |
 | #5 Notebook Colab BERTopic | ✅ Selesai |
 | #6 Dokumentasi end-to-end & troubleshooting | ⬜ Belum |
-| #7 Sentimen lokal & paket output lengkap | ⬜ Belum |
+| #7 Sentimen lokal & paket output lengkap | ✅ Selesai |
