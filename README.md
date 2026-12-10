@@ -20,9 +20,11 @@ threads-topic-analysis/
 │   ├── config.py             # Kata kunci, target post, dan parameter delay
 │   └── threads_scraper.py    # Pencarian multi-keyword + dedup + auto-scroll
 ├── tests/                    # Tes unit (tanpa login/jaringan)
-│   └── test_threads_scraper.py
+│   ├── test_threads_scraper.py
+│   └── test_notebook.py
 ├── notebooks/                # Notebook analisis untuk Google Colab
-│   └── .gitkeep
+│   ├── threads_bertopic_analysis.ipynb
+│   └── requirements-colab.txt
 ├── data/                     # Dataset hasil scraping (TIDAK di-commit)
 │   └── .gitkeep
 ├── .gitignore
@@ -176,6 +178,34 @@ satu untuk mengambil balasan, juga dengan jeda acak.
 > Angka `likes`/`replies_count` bersifat *best-effort* karena dibaca dari ikon
 > tombol aksi Threads yang dapat berubah; nilainya `null` bila tidak dirender.
 
+## Analisis Topik di Google Colab
+
+Notebook `notebooks/threads_bertopic_analysis.ipynb` mengelompokkan opini publik
+menjadi topik dengan **BERTopic** + embedding **BAAI/bge-m3** di GPU T4.
+
+1. Buka notebook di Colab (upload file, atau buka langsung dari repo).
+2. **Runtime → Change runtime type → T4 GPU**.
+3. Upload dataset hasil scraper (`threads_dataset_*.csv` / `.jsonl`) ke
+   `/content` lewat panel Files. Jika tidak ada, notebook akan meminta upload.
+4. **Runtime → Run all**.
+
+Yang dilakukan notebook:
+
+- Filter teks < 4 kata, duplikat persis, dan spam link.
+- Pembersihan ringan untuk embedding (konteks kalimat dipertahankan) +
+  normalisasi slang & stopword campuran ID+EN untuk c-TF-IDF.
+- UMAP + HDBSCAN dengan beberapa konfigurasi; dipilih rasio outlier terendah
+  (target ≤ 30%), lalu `reduce_outliers`.
+- Representasi kata kunci: c-TF-IDF + `KeyBERTInspired` +
+  `MaximalMarginalRelevance`.
+- Export ke `/content/outputs/`: `topics_info.csv`,
+  `threads_labeled_topics.csv/.jsonl`, dan HTML visualisasi (barchart,
+  intertopic map, heatmap), lalu diunduh sebagai
+  `threads_bertopic_outputs.zip`.
+
+> Instalasi dependensi ±3–5 menit pada run pertama. Embedding di-cache sehingga
+> rerun tanpa perubahan data lebih cepat. Tanpa GPU tetap bisa jalan (lebih lambat).
+
 ## Cara Pakai (ringkas)
 
 > Detail alur end-to-end akan dilengkapi pada issue dokumentasi.
@@ -184,7 +214,8 @@ satu untuk mengambil balasan, juga dengan jeda acak.
 2. Atur daftar kata kunci pada `scraper/config.py` atau `.env`.
 3. Jalankan `python -m scraper.threads_scraper --headless` hingga dataset
    tersimpan di `data/`.
-4. Upload dataset ke Google Colab dan jalankan notebook di `notebooks/`.
+4. Upload dataset ke Google Colab dan jalankan
+   `notebooks/threads_bertopic_analysis.ipynb`.
 
 ## Menjalankan Tes
 
@@ -208,6 +239,6 @@ python -m unittest discover -s tests -v
 | #2 Autentikasi persistent browser session | ✅ Selesai |
 | #3 Keyword search multi-keyword & rate-limit | ✅ Selesai |
 | #4 Ekstraksi top replies & export dataset | ✅ Selesai |
-| #5 Notebook Colab BERTopic | ⬜ Belum |
+| #5 Notebook Colab BERTopic | ✅ Selesai |
 | #6 Dokumentasi end-to-end & troubleshooting | ⬜ Belum |
 | #7 Sentimen lokal & paket output lengkap | ⬜ Belum |
