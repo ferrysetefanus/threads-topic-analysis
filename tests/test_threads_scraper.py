@@ -11,6 +11,7 @@ tidak memerlukan sesi Threads.
 from __future__ import annotations
 
 import contextlib
+import csv
 import json
 import os
 import random
@@ -26,13 +27,16 @@ from scraper import config as config_module
 from scraper import threads_scraper
 from scraper.config import ConfigError, ScraperConfig, load_config, parse_keywords
 from scraper.threads_scraper import (
+    DATASET_FIELDS,
+    Document,
     Post,
     ThreadsScraper,
     build_search_url,
     clean_post_text,
     extract_post_id,
     normalize_post_url,
-    save_posts_jsonl,
+    save_dataset_csv,
+    save_dataset_jsonl,
 )
 
 FIXTURE_HTML = """
@@ -75,6 +79,47 @@ FIXTURE_HTML = """
 </html>
 """
 
+THREAD_HTML = """
+<!DOCTYPE html>
+<html lang="id">
+  <body>
+    <div id="thread">
+      <div class="post-card">
+        <a href="/@alice/post/MAIN1"><img alt="avatar" /></a>
+        <div dir="auto"><span>Alice</span></div>
+        <div dir="auto"><span>Post utama tentang BBM.</span></div>
+        <time datetime="2026-12-01T10:00:00.000Z">2h</time>
+        <div role="button">
+          <svg viewBox="0 0 24 24"><title>Suka</title></svg><span>50</span>
+        </div>
+        <div role="button">
+          <svg viewBox="0 0 24 24"><title>Balas</title></svg><span>3</span>
+        </div>
+      </div>
+      <div class="reply-card">
+        <a href="/@bob/post/R1"><img alt="avatar" /></a>
+        <div dir="auto"><span>Bob</span></div>
+        <div dir="auto"><span>Setuju, harga naik terus.</span></div>
+        <time datetime="2026-12-01T10:05:00.000Z">1h</time>
+        <div role="button">
+          <svg viewBox="0 0 24 24"><title>Suka</title></svg><span>7</span>
+        </div>
+      </div>
+      <div class="reply-card">
+        <a href="/@carol/post/R2"><img alt="avatar" /></a>
+        <div dir="auto"><span>Carol</span></div>
+        <div dir="auto"><span>Tapi saya belum beli.</span></div>
+      </div>
+      <div class="reply-card">
+        <a href="/@dave/post/R3"><img alt="avatar" /></a>
+        <div dir="auto"><span>Dave</span></div>
+        <div dir="auto"><span>Semoga segera turun.</span></div>
+      </div>
+    </div>
+  </body>
+</html>
+"""
+
 
 class KeywordConfigTest(unittest.TestCase):
     def test_parse_keywords_splits_and_dedupes(self) -> None:
@@ -94,6 +139,8 @@ class KeywordConfigTest(unittest.TestCase):
             "THREADS_MIN_DELAY": "1,5",
             "THREADS_MAX_DELAY": "4",
             "THREADS_MAX_SCROLLS": "25",
+            "THREADS_REPLIES_PER_POST": "12",
+            "THREADS_MAX_REPLY_SCROLLS": "4",
             "THREADS_SERP_TYPE": "recent",
         }
         with mock.patch.dict(os.environ, env, clear=False):
@@ -103,6 +150,8 @@ class KeywordConfigTest(unittest.TestCase):
             self.assertEqual(config.min_delay, 1.5)
             self.assertEqual(config.max_delay, 4.0)
             self.assertEqual(config.max_scrolls_per_keyword, 25)
+            self.assertEqual(config.replies_per_post, 12)
+            self.assertEqual(config.max_reply_scrolls, 4)
             self.assertEqual(config.serp_type, "recent")
 
             override = load_config(env_file=None, target_posts=50, min_delay=0.0)
@@ -124,6 +173,14 @@ class KeywordConfigTest(unittest.TestCase):
     def test_invalid_target(self) -> None:
         with self.assertRaises(ConfigError):
             ScraperConfig(keywords=("bbm",), target_posts=0)
+
+    def test_invalid_replies_per_post(self) -> None:
+        with self.assertRaises(ConfigError):
+            ScraperConfig(keywords=("bbm",), replies_per_post=101)
+        # 0 berarti tanpa balasan dan tetap valid.
+        self.assertEqual(
+            ScraperConfig(keywords=("bbm",), replies_per_post=0).replies_per_post, 0
+        )
 
 
 class UrlHelpersTest(unittest.TestCase):
@@ -209,41 +266,77 @@ class DeduplicationTest(unittest.TestCase):
         self.assertEqual((added, duplicates), (1, 0))
 
 
-class JsonlExportTest(unittest.TestCase):
-    def test_save_posts_jsonl(self) -> None:
-        post = Post(
-            post_id="AAA",
-            url="https://www.threads.com/@alice/post/AAA",
-            author="alice",
-            text="Halo dunia",
-            created_at=None,
-            likes=3,
-            replies=None,
-            reposts=None,
-            keyword="halo",
-            scraped_at="2026-12-10T00:00:00+00:00",
-        )
+class DatasetExportTest(unittest.TestCase):
+    def _documents(self) -> list[Document]:
+        return [
+            Document(
+                keyword="halo",
+                post_id="AAA",
+                parent_id=None,
+                doc_type="post",
+                author="alice",
+                timestamp=None,
+                text="Halo dunia",
+                likes=3,
+                replies_count=1,
+                url="https://www.threads.com/@alice/post/AAA",
+            ),
+            Document(
+                keyword="halo",
+                post_id="BBB",
+                parent_id="AAA",
+                doc_type="reply",
+                author="bob",
+                timestamp="2026-12-10T01:00:00Z",
+                text='Halo juga, koma, dan kutip "ini".',
+                likes=1,
+                replies_count=None,
+                url="https://www.threads.com/@bob/post/BBB",
+            ),
+        ]
+
+    def test_save_dataset_jsonl(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = save_posts_jsonl([post], Path(tmp) / "out" / "posts.jsonl")
-            self.assertTrue(path.exists())
+            path = save_dataset_jsonl(
+                self._documents(), Path(tmp) / "out" / "dataset.jsonl"
+            )
             rows = [
                 json.loads(line)
                 for line in path.read_text(encoding="utf-8").splitlines()
             ]
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["post_id"], "AAA")
-        self.assertEqual(rows[0]["text"], "Halo dunia")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(tuple(rows[0]), DATASET_FIELDS)
+        self.assertEqual(rows[1]["parent_id"], "AAA")
+        self.assertEqual(rows[1]["doc_type"], "reply")
+
+    def test_save_dataset_csv_has_fixed_header(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = save_dataset_csv(
+                self._documents(), Path(tmp) / "out" / "dataset.csv"
+            )
+            with path.open(encoding="utf-8", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+            header = path.read_text(encoding="utf-8").splitlines()[0]
+        self.assertEqual(header, ",".join(DATASET_FIELDS))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[1]["text"], 'Halo juga, koma, dan kutip "ini".')
 
 
 class _FixtureScraper(ThreadsScraper):
     """Scraper untuk tes offline: mengganti URL pencarian & cek login."""
 
-    def __init__(self, config: ScraperConfig, url: str) -> None:
+    def __init__(
+        self, config: ScraperConfig, url: str, thread_url: str | None = None
+    ) -> None:
         super().__init__(config, rng=random.Random(0))
         self._url = url
+        self._thread_url = thread_url or url
 
     def search_url(self, keyword: str) -> str:
         return self._url
+
+    def reply_url(self, post: Post) -> str:
+        return self._thread_url
 
     def _ensure_logged_in(self, page) -> None:
         return
@@ -329,6 +422,66 @@ class DomExtractionTest(unittest.TestCase):
         self.assertEqual([post.post_id for post in scraper.posts], ["AAA111", "BBB222"])
         # Target sudah tercapai pada kata kunci pertama.
         self.assertEqual({post.keyword for post in scraper.posts}, {"bbm"})
+
+    def test_fetch_replies_limits_and_sets_parent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "thread.html"
+            fixture.write_text(THREAD_HTML, encoding="utf-8")
+            config = ScraperConfig(
+                keywords=("bbm",),
+                target_posts=10,
+                replies_per_post=2,
+                max_reply_scrolls=2,
+                min_delay=0.0,
+                max_delay=0.0,
+            )
+            scraper = _FixtureScraper(
+                config, fixture.as_uri(), thread_url=fixture.as_uri()
+            )
+            scraper.add_posts(
+                [
+                    {
+                        "post_id": "MAIN1",
+                        "href": "/@alice/post/MAIN1",
+                        "author": "alice",
+                        "text": "alice\nPost utama tentang BBM.",
+                        "created_at": "2026-12-01T10:00:00.000Z",
+                        "likes": 50,
+                        "replies": 3,
+                        "reposts": None,
+                    }
+                ],
+                "bbm",
+            )
+            collected = scraper.fetch_replies(self.page)
+
+        documents = scraper.documents()
+        self.assertEqual(collected, 2)
+        self.assertEqual(
+            [document.doc_type for document in documents],
+            ["post", "reply", "reply"],
+        )
+        self.assertEqual(documents[0].parent_id, None)
+        self.assertEqual(
+            [reply.parent_id for reply in documents[1:]], ["MAIN1", "MAIN1"]
+        )
+        self.assertEqual([reply.author for reply in documents[1:]], ["bob", "carol"])
+        self.assertEqual(documents[1].text, "Setuju, harga naik terus.")
+        self.assertEqual(documents[1].likes, 7)
+        self.assertEqual(documents[1].timestamp, "2026-12-01T10:05:00.000Z")
+        self.assertEqual(documents[1].url, "https://www.threads.com/@bob/post/R1")
+
+    def test_fetch_replies_can_be_disabled(self) -> None:
+        config = ScraperConfig(keywords=("bbm",), replies_per_post=0)
+        scraper = _FixtureScraper(config, "file:///unused")
+        scraper.add_posts(
+            [{"post_id": "MAIN1", "href": "/@alice/post/MAIN1", "author": "alice"}],
+            "bbm",
+        )
+        self.assertEqual(scraper.fetch_replies(self.page), 0)
+        self.assertEqual(
+            [document.doc_type for document in scraper.documents()], ["post"]
+        )
 
 
 if __name__ == "__main__":

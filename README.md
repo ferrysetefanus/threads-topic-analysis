@@ -121,7 +121,7 @@ with authenticated_context(headless=True) as (context, page):
     ...
 ```
 
-## Scraping Post (multi-kata kunci)
+## Scraping Post & Balasan (multi-kata kunci)
 
 1. Atur daftar kata kunci/sinonim di `scraper/config.py` (`KEYWORDS`) **atau**
    lewat `.env`:
@@ -131,6 +131,7 @@ with authenticated_context(headless=True) as (context, page):
    THREADS_TARGET_POSTS=150
    THREADS_MIN_DELAY=2.0
    THREADS_MAX_DELAY=5.0
+   THREADS_REPLIES_PER_POST=15
    ```
 
 2. Jalankan scraper (sesi login harus sudah aktif):
@@ -149,22 +150,31 @@ with authenticated_context(headless=True) as (context, page):
    | `--keywords "a, b"` | Menimpa daftar kata kunci dari config/env. |
    | `--target 250` | Target jumlah post unik untuk seluruh sesi. |
    | `--max-scrolls 40` | Batas scroll per kata kunci. |
+   | `--replies-per-post 15` | Balasan per post (10–20 disarankan; `0` = tanpa balasan). |
+   | `--max-reply-scrolls 6` | Batas scroll saat memuat balasan satu thread. |
+   | `--no-replies` | Hanya post utama, tanpa membuka thread. |
    | `--serp-type recent` | Memakai tab "Recent" (default: `default`). |
-   | `--output data/posts.jsonl` | Path output; default `data/threads_posts_<waktu>.jsonl`. |
+   | `--output data/hasil` | Path dasar dataset → `data/hasil.csv` + `data/hasil.jsonl`. |
    | `--no-save` | Jalankan tanpa menyimpan file. |
    | `--verbose` | Tampilkan log setiap ronde scroll. |
 
-3. Hasil disimpan sebagai **JSONL** di `data/`. Setiap baris berisi `post_id`,
-   `url`, `author`, `text`, `created_at`, `likes`, `replies`, `reposts`,
-   `keyword`, dan `scraped_at`.
+3. Hasil disimpan ke **dua file** di `data/` (default
+   `threads_dataset_<waktu>.csv` dan `.jsonl`) dengan skema kolom yang sama:
+
+   `keyword`, `post_id`, `parent_id`, `doc_type` (`post`/`reply`), `author`,
+   `timestamp`, `text`, `likes`, `replies_count`, `url`.
+
+   Baris post utama memiliki `parent_id` kosong; setiap balasan memiliki
+   `parent_id` = `post_id` post utamanya.
 
 Hasil semua kata kunci digabung dan dideduplikasi berdasarkan `post_id`.
 Auto-scroll memakai jarak & jeda acak (`THREADS_MIN_DELAY` s.d.
 `THREADS_MAX_DELAY`) dan berhenti saat target tercapai, batas scroll habis, atau
-beberapa ronde berturut-turut tanpa post baru.
+beberapa ronde berturut-turut tanpa post baru. Setiap thread dibuka satu per
+satu untuk mengambil balasan, juga dengan jeda acak.
 
-> Angka `likes`/`replies`/`reposts` bersifat *best-effort* karena dibaca dari
-> teks antarmuka Threads yang dapat berubah.
+> Angka `likes`/`replies_count` bersifat *best-effort* karena dibaca dari ikon
+> tombol aksi Threads yang dapat berubah; nilainya `null` bila tidak dirender.
 
 ## Cara Pakai (ringkas)
 
@@ -197,7 +207,7 @@ python -m unittest discover -s tests -v
 | #1 Setup struktur project, dependencies & `.gitignore` | ✅ Selesai |
 | #2 Autentikasi persistent browser session | ✅ Selesai |
 | #3 Keyword search multi-keyword & rate-limit | ✅ Selesai |
-| #4 Ekstraksi top replies & export dataset | ⬜ Belum |
+| #4 Ekstraksi top replies & export dataset | ✅ Selesai |
 | #5 Notebook Colab BERTopic | ⬜ Belum |
 | #6 Dokumentasi end-to-end & troubleshooting | ⬜ Belum |
 | #7 Sentimen lokal & paket output lengkap | ⬜ Belum |
