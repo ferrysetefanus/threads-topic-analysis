@@ -198,13 +198,16 @@ Yang dilakukan notebook:
   (target ≤ 30%), lalu `reduce_outliers`.
 - Representasi kata kunci: c-TF-IDF + `KeyBERTInspired` +
   `MaximalMarginalRelevance`.
+- Bag-of-Words ringan dari teks ternormalisasi: 50 kata global teratas, 10 kata
+  per topik, bar chart HTML, dan word cloud (global + per topik).
 - Label sentimen lokal (`cardiffnlp/twitter-xlm-roberta-base-sentiment`) untuk
   Positive/Neutral/Negative beserta skor keyakinan.
 - Export ke `/content/outputs/`: `topics_info.csv`, `topic_summary.csv/.xlsx`
   (ringkasan topik + distribusi sentimen + representative posts),
-  `posts_labeled.csv/.xlsx/.jsonl`, `threads_labeled_topics.csv/.jsonl`, dan HTML
-  visualisasi (barchart, intertopic map, heatmap, sentiment per topik), lalu
-  diunduh sebagai `threads_analysis_outputs.zip`.
+  `posts_labeled.csv/.xlsx/.jsonl`, `threads_labeled_topics.csv/.jsonl`,
+  `bow_global_terms.csv`, `bow_topic_terms.csv`, `bow_terms_per_topic.html`,
+  word cloud PNG, dan HTML visualisasi (barchart, intertopic map, heatmap,
+  sentiment per topik), lalu diunduh sebagai `threads_analysis_outputs.zip`.
 
 > Instalasi dependensi ±3–5 menit pada run pertama. Embedding di-cache sehingga
 > rerun tanpa perubahan data lebih cepat. Tanpa GPU tetap bisa jalan (lebih lambat).

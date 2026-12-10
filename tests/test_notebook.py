@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
+
 try:
     import pandas as pd
 except ImportError:  # pragma: no cover - pandas ada di requirements scraper
@@ -87,6 +89,10 @@ class NotebookStructureTest(unittest.TestCase):
             "posts_labeled.xlsx",
             "sentiment_per_topic.html",
             "threads_analysis_outputs.zip",
+            "bow_global_terms.csv",
+            "bow_topic_terms.csv",
+            "bow_terms_per_topic.html",
+            "WordCloud",
         ]
         for needle in required:
             with self.subTest(needle=needle):
@@ -562,6 +568,67 @@ class NotebookSentimentInferenceTest(unittest.TestCase):
             self.assertEqual(len(result), 70)
             self.assertTrue((result["sentiment"] == "Positive").all())
             self.assertAlmostEqual(float(result["sentiment_score"].iloc[0]), 0.9)
+
+
+class NotebookBowTest(unittest.TestCase):
+    """Uji cell hitung Bag-of-Words global & per topik."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if pd is None:
+            raise unittest.SkipTest("pandas tidak terpasang.")
+
+    def test_bow_global_and_topic_terms(self) -> None:
+        docs = pd.DataFrame({"topic": [0, 0, 1]})
+        topic_texts = [
+            "harga gula naik terus warga resah",
+            "harga gula mahal sekali",
+            "stok gula minimarket kosong",
+        ]
+        topic_info = pd.DataFrame(
+            [
+                {"Topic": 0, "Count": 2, "Name": "0_gula_mahal"},
+                {"Topic": 1, "Count": 1, "Name": "1_stok_gula"},
+            ]
+        )
+        topic_name_map = {0: "0_gula_mahal", 1: "1_stok_gula"}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            ns = dict(utils_namespace())
+            ns.update(
+                {
+                    "np": np,
+                    "pd": pd,
+                    "Path": Path,
+                    "OUTPUT_DIR": out,
+                    "docs_df": docs,
+                    "topic_texts": topic_texts,
+                    "topic_info": topic_info,
+                    "topic_name_map": topic_name_map,
+                    "display": lambda *args, **kwargs: None,
+                }
+            )
+            exec(  # noqa: S102
+                compile(
+                    cell_with_markers("bow_global_terms", "bow_vectorizer"),
+                    "notebook-bow",
+                    "exec",
+                ),
+                ns,
+            )
+
+            global_terms = pd.read_csv(out / "bow_global_terms.csv")
+            topic_terms = pd.read_csv(out / "bow_topic_terms.csv")
+
+        self.assertEqual(global_terms.iloc[0]["term"], "gula")
+        self.assertEqual(int(global_terms.iloc[0]["count"]), 3)
+        self.assertNotIn("yang", set(global_terms["term"]))
+
+        self.assertEqual(len(topic_terms), 2)
+        by_topic = topic_terms.set_index("Topic ID")["Top 10 Terms"]
+        self.assertIn("harga", by_topic.loc[0])
+        self.assertIn("stok", by_topic.loc[1])
 
 
 if __name__ == "__main__":
