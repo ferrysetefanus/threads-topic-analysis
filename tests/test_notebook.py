@@ -93,6 +93,7 @@ class NotebookStructureTest(unittest.TestCase):
             "bow_topic_terms.csv",
             "bow_terms_per_topic.html",
             "WordCloud",
+            "protobuf>=7.36.1",
         ]
         for needle in required:
             with self.subTest(needle=needle):
@@ -102,6 +103,13 @@ class NotebookStructureTest(unittest.TestCase):
         joined = "\n".join(cell_source(cell) for cell in self.cells)
         for marker in ("TODO", "FIXME", "<isi", "pass  #"):
             self.assertNotIn(marker, joined)
+
+    def test_colab_requirements_pin_protobuf(self) -> None:
+        # Pin di requirements-colab.txt harus sejalan dengan cell %pip notebook.
+        requirements = (
+            NOTEBOOK.parent / "requirements-colab.txt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("protobuf>=7.36.1", requirements)
 
 
 _UTILS_NS: dict | None = None
