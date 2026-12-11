@@ -5,6 +5,11 @@
 bertopic>=0.16.4,<0.18
 sentence-transformers>=3.0.0,<6.0
 sentencepiece>=0.1.99
+# Runtime Protobuf harus >= gencode sentencepiece (7.36.1) agar transformers 5.x
+# bisa memuat tokenizer model sentimen di Colab (model itu tidak punya
+# tokenizer.json). Tanpa ini: "incompatible Protobuf Gencode/Runtime",
+# lalu fallback TikToken gagal membaca sentencepiece.bpe.model.
+protobuf>=7.36.1
 umap-learn>=0.5.6,<0.6
 hdbscan>=0.8.40,<0.9
 plotly>=5.20
